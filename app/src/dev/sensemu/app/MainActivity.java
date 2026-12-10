@@ -63,6 +63,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private final float[] jRot = new float[4];
     private final float[] jAccUncal = new float[6];
     private float jLight = 0f;
+    private float jProx = -1f;
     private long jAccCount = 0;
 
     // Rolling window for variance check
@@ -287,7 +288,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
                 gyroNormHist[histIdx] = norm3(jGyro);
                 histIdx = (histIdx + 1) % accNormHist.length;
                 if (histCount < accNormHist.length) histCount++;
-                waveformView.pushSample(jAcc[0], jAcc[1], jAcc[2], jGyro[0], jGyro[1], jGyro[2]);
+                waveformView.pushSample(jLin[0], jLin[1], jLin[2], jGyro[0], jGyro[1], jGyro[2]);
                 break;
             case Sensor.TYPE_GYROSCOPE:
                 System.arraycopy(event.values, 0, jGyro, 0, 3);
@@ -306,6 +307,9 @@ public final class MainActivity extends Activity implements SensorEventListener 
                 break;
             case Sensor.TYPE_LIGHT:
                 jLight = event.values[0];
+                break;
+            case Sensor.TYPE_PROXIMITY:
+                jProx = event.values[0];
                 break;
             case Sensor.TYPE_ACCELEROMETER_UNCALIBRATED:
                 System.arraycopy(event.values, 0, jAccUncal, 0, Math.min(6, event.values.length));
@@ -375,7 +379,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
             jMag[0], jMag[1], jMag[2], norm3(jMag)));
         sb.append(String.format(Locale.US, "ROT_VEC  : %+.3f, %+.3f, %+.3f, %+.3f\n",
             jRot[0], jRot[1], jRot[2], jRot[3]));
-        sb.append(String.format(Locale.US, "LIGHT    : %.1f lux", jLight));
+        sb.append(String.format(Locale.US, "LIGHT/PRX: %.1f lux · %.1f cm", jLight, jProx >= 0 ? jProx : 5.0f));
 
         JSONObject st = lastStatus;
         if (st != null) {

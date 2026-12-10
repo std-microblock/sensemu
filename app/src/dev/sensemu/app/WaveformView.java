@@ -74,20 +74,20 @@ public final class WaveformView extends View {
             float y = h * i / 4f;
             canvas.drawLine(16f, y, w - 16f, y, gridPaint);
         }
-        canvas.drawText("ACC (m/s^2)  X/Y/Z", 24f, 34f, labelPaint);
-        canvas.drawText("GYRO (rad/s) X/Y/Z", 24f, mid + 34f, labelPaint);
+        canvas.drawText("LINEAR_ACC (m/s^2)  X/Y/Z", 24f, 34f, labelPaint);
+        canvas.drawText("GYRO (rad/s)        X/Y/Z", 24f, mid + 34f, labelPaint);
 
         if (count < 2) return;
 
-        // Top half: Accelerometer [-14, +14]
-        drawSeries(canvas, ax, 44f, mid - 12f, 14f, accColors[0]);
-        drawSeries(canvas, ay, 44f, mid - 12f, 14f, accColors[1]);
-        drawSeries(canvas, az, 44f, mid - 12f, 14f, accColors[2]);
+        // Top half: Linear Acceleration [-3.5, +3.5] (shows fine hand tremor, tap shocks & gait)
+        drawSeries(canvas, ax, 44f, mid - 12f, 3.5f, accColors[0]);
+        drawSeries(canvas, ay, 44f, mid - 12f, 3.5f, accColors[1]);
+        drawSeries(canvas, az, 44f, mid - 12f, 3.5f, accColors[2]);
 
-        // Bottom half: Gyroscope [-2.0, +2.0]
-        drawSeries(canvas, gx, mid + 44f, h - 14f, 2.0f, gyroColors[0]);
-        drawSeries(canvas, gy, mid + 44f, h - 14f, 2.0f, gyroColors[1]);
-        drawSeries(canvas, gz, mid + 44f, h - 14f, 2.0f, gyroColors[2]);
+        // Bottom half: Gyroscope [-0.65, +0.65]
+        drawSeries(canvas, gx, mid + 44f, h - 14f, 0.65f, gyroColors[0]);
+        drawSeries(canvas, gy, mid + 44f, h - 14f, 0.65f, gyroColors[1]);
+        drawSeries(canvas, gz, mid + 44f, h - 14f, 0.65f, gyroColors[2]);
     }
 
     private void drawSeries(Canvas canvas, float[] buf, float top, float bottom, float range, int color) {

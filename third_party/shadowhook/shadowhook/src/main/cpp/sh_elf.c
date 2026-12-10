@@ -449,14 +449,18 @@ static uintptr_t sh_elf_alloc_in_gap(sh_elf_t *self, sh_elf_gap_t *gap, size_t s
   size_t n_unit = size / SH_ELF_UNIT_SIZE;  // the remainder is definitely 0
   if (gap->trampo_count < n_unit) return 0;
 
-  for (size_t i = 0; i < gap->trampo_count - n_unit + 1; i++) {
+  // Allocate from the tail of the ELF gap and require zero-padded unused words so
+  // multiple independent static ShadowHook instances in the same process never
+  // clobber each other's islands (regardless of load order).
+  for (size_t rev = gap->trampo_count - n_unit + 1; rev > 0; rev--) {
+    size_t i = rev - 1;
     // check current trampo's range
     uintptr_t addr = gap->start + SH_ELF_UNIT_SIZE * i;
     if ((addr < range_low) || (range_high < addr)) continue;
 
     size_t j;
     for (j = i; j < i + n_unit; j++) {
-      // check if used
+      // check if used by this instance
       uint32_t used = gap->flags[j] >> 31;
       if (used) break;
 
@@ -465,12 +469,23 @@ static uintptr_t sh_elf_alloc_in_gap(sh_elf_t *self, sh_elf_gap_t *gap, size_t s
       if (now <= ts || now - ts <= SH_ELF_TRAMPO_DELAY_SEC) break;
     }
     if (j < i + n_unit) {
-      i = j;  // skip unavailable unit(s)
       continue;
     }
 
-    // make sure the current trampo is available
+    // make sure the current trampo is readable/writable/executable before inspecting memory
     if (0 != sh_util_mprotect(addr, size, PROT_READ | PROT_WRITE | PROT_EXEC)) return 0;
+
+    // Coexistence safety: skip if already occupied in memory by another hook instance
+    bool occupied = false;
+    for (j = i; j < i + n_unit; j++) {
+      if (*(const uint32_t *)(gap->start + SH_ELF_UNIT_SIZE * j) != 0) {
+        occupied = true;
+        break;
+      }
+    }
+    if (occupied) {
+      continue;
+    }
 
     // mark the current unit(s) as used
     for (j = i; j < i + n_unit; j++)

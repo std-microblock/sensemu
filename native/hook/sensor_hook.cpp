@@ -44,10 +44,15 @@ std::atomic<uint64_t> g_totalRewritten{0};
 std::atomic<uint64_t> g_totalInjected{0};
 std::atomic<uint64_t> g_directHits{0};
 
+struct HandleLimits {
+    float resolution = 0.0f;
+    float maxRange = 0.0f;
+};
+
 std::mutex g_metaMu;
 std::string g_lastError;
 std::vector<HardwareSensorMeta> g_sensors;
-std::unordered_map<int32_t, float> g_handleResolution;
+std::unordered_map<int32_t, HandleLimits> g_handleLimits;
 std::unordered_map<int32_t, std::vector<int32_t>> g_typeHandles;
 
 std::mutex g_directMu;
@@ -56,10 +61,10 @@ constexpr size_t kMaxDirectRecords = 32;
 
 std::atomic<uint64_t> g_lastExternalStepCount{0};
 
-float lookupResolution(int32_t handle) {
+HandleLimits lookupLimits(int32_t handle) {
     std::lock_guard<std::mutex> lk(g_metaMu);
-    auto it = g_handleResolution.find(handle);
-    return (it != g_handleResolution.end()) ? it->second : 0.0f;
+    auto it = g_handleLimits.find(handle);
+    return (it != g_handleLimits.end()) ? it->second : HandleLimits{};
 }
 
 ssize_t hookedPoll(void* self, ASensorEvent* buffer, size_t count) {
@@ -92,8 +97,8 @@ ssize_t hookedPoll(void* self, ASensorEvent* buffer, size_t count) {
         }
 
         int64_t ts = (ev.timestamp > 0) ? ev.timestamp : nowNs;
-        float res = lookupResolution(ev.sensor);
-        if (engine.synthesizeEvent(ev, ts, res)) {
+        auto limits = lookupLimits(ev.sensor);
+        if (engine.synthesizeEvent(ev, ts, limits.resolution, limits.maxRange)) {
             ++rewritten;
         }
     }
@@ -220,7 +225,7 @@ void registerHardwareSensor(const HardwareSensorMeta& meta) {
         if (existing.handle == meta.handle) return;
     }
     g_sensors.push_back(meta);
-    g_handleResolution[meta.handle] = meta.resolution;
+    g_handleLimits[meta.handle] = {meta.resolution, meta.maxRange};
     g_typeHandles[meta.type].push_back(meta.handle);
 }
 

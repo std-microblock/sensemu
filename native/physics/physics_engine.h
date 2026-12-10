@@ -40,12 +40,14 @@ struct Quat {
 };
 
 struct PoseConfig {
-    float pitchDeg = 48.0f;
-    float rollDeg = -3.0f;
-    float yawDeg = 18.0f;
-    float lux = 240.0f;
+    float pitchDeg = 46.0f;
+    float rollDeg = -3.5f;
+    float yawDeg = 22.0f;
+    float lux = 235.0f;
     float proximity = 5.0f;
     float pressure = 1013.25f;
+    float hingeAngleDeg = 180.0f;
+    float heartRateBpm = 72.0f;
     int deviceOrientation = 0; // 0=portrait, 1=landscape-left, 3=landscape-right
 };
 
@@ -80,7 +82,7 @@ struct PhysicsSnapshot {
     Vec3 acc;
     Vec3 mag;
     Vec3 orientationDeg; // azimuth, pitch, roll
-    float lux = 240.0f;
+    float lux = 235.0f;
     float proximity = 5.0f;
     float pressure = 1013.25f;
     int deviceOrientation = 0;
@@ -115,15 +117,14 @@ public:
     void clearOverride(int32_t sensorType);
     void clearAllOverrides();
 
-    // Advance internal physics state up to `nowNs` (CLOCK_BOOTTIME).
     void stepTo(int64_t nowNs);
 
     // Fill an ASensorEvent for `ev.type` at `nowNs`.
-    // Returns true if the event was rewritten, false if it should be passed through untouched.
-    bool synthesizeEvent(ASensorEvent& ev, int64_t nowNs, float resolution = 0.0f);
+    // Returns true if rewritten, false if it should pass through untouched.
+    bool synthesizeEvent(ASensorEvent& ev, int64_t nowNs, float resolution = 0.0f, float maxRange = 0.0f);
 
-    // Consume pending synthetic step detector tick (only when stepMode == Override).
     bool consumePendingStep(uint64_t& outStepCount);
+    bool consumeOnChangeDirty();
 
     PhysicsSnapshot snapshot(int64_t nowNs);
 
@@ -134,8 +135,9 @@ public:
 private:
     PhysicsEngine();
 
+    float nextUniform();
     float nextGaussian();
-    static float quantize(float v, float resolution);
+    static float quantizeAndClamp(float v, float resolution, float maxRange);
     static Quat eulerToQuat(float pitchRad, float rollRad, float yawRad);
     static Vec3 rotateInverse(const Quat& q, const Vec3& vWorld);
     static Vec3 quatToAndroidOrientationDeg(const Quat& q);
@@ -155,34 +157,50 @@ private:
     float noiseScale_ = 1.0f;
     PoseConfig pose_;
 
-    // Rigid body state
+    // Rigid body 6-DoF state
     int64_t lastStepNs_ = 0;
     int64_t originNs_ = 0;
     Quat q_;
     Quat qGame_;
+    Quat prevQ_;
+    Vec3 position_{0.0f, 0.0f, 0.0f};
+    Vec3 prevPosition_{0.0f, 0.0f, 0.0f};
     Vec3 omega_;       // rad/s in body frame
     Vec3 linearAcc_;   // m/s^2 in body frame
     Vec3 gravity_;     // m/s^2 in body frame
     Vec3 mag_;         // uT in body frame
 
-    // OU stochastic wander state (micro-tremor & breathing)
-    Vec3 ouAng_;       // rad
-    Vec3 ouAcc_;       // m/s^2
+    // Multi-timescale pink/OU stochastic processes (1/f spectrum + human micro-tremor)
+    Vec3 ouSlowAng_;   // slow wrist posture wander (tau ~ 4.5s)
+    Vec3 ouMidAng_;    // medium hand sway (tau ~ 0.9s)
+    Vec3 ouFastAng_;   // physiological tremor 4-7Hz (tau ~ 0.08s)
+    Vec3 ouSlowAcc_;   // medium hand drift acc (tau ~ 0.6s)
+    Vec3 ouFastAcc_;   // fine muscle tremor acc (tau ~ 0.06s)
     float ouLux_ = 0.0f;
     float ouPressure_ = 0.0f;
+
+    // Periodic natural micro-repositioning (human subtly shifts grip every 3..8s)
+    int64_t nextShiftNs_ = 0;
+    Vec3 shiftOffsetRad_{0.0f, 0.0f, 0.0f};
+
+    // Asymmetric human gait generator (step-to-step cadence & amplitude jitter)
     float walkPhase_ = 0.0f;
+    float walkFreqHz_ = 1.82f;
+    float walkAmpScale_ = 1.0f;
+    int walkFootSign_ = 1; // alternates +1 (right) / -1 (left) each step
     float extStepPulse_ = 0.0f;
 
-    // Realistic fixed per-boot MEMS biases for uncalibrated sensors
+    // Realistic per-boot MEMS zero-biases with ultra-slow thermal drift
     Vec3 biasAcc_{0.042f, -0.031f, 0.058f};
     Vec3 biasGyro_{0.0021f, -0.0017f, 0.0014f};
     Vec3 biasMag_{14.2f, -21.8f, 9.6f};
 
-    // World geomagnetic field vector (typical East Asia ~50.4 uT)
+    // World geomagnetic field vector (~50.4 uT)
     Vec3 worldMag_{0.0f, 34.5f, -36.8f};
 
     uint64_t stepCount_ = 2140;
     bool pendingStepTick_ = false;
+    bool onChangeDirty_ = false;
 
     static constexpr int kMaxImpulses = 8;
     ImpulseEvent impulses_[kMaxImpulses];
@@ -192,7 +210,6 @@ private:
     SensorOverride overrides_[kMaxOverrides];
     int overrideCount_ = 0;
 
-    // Fast deterministic-quality xorshift64* PRNG (no allocations)
     uint64_t rngState_ = 0x9e3779b97f4a7c15ULL;
 };
 
