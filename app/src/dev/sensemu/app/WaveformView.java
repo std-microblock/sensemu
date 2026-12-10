@@ -2,9 +2,9 @@ package dev.sensemu.app;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Typeface;
 import android.view.View;
 
 public final class WaveformView extends View {
@@ -19,34 +19,44 @@ public final class WaveformView extends View {
     private int head = 0;
     private int count = 0;
 
-    private final Paint bgPaint = new Paint();
-    private final Paint gridPaint = new Paint();
+    private final float density;
+    private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint zeroLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
-    private final int[] accColors = new int[] {
-        Color.parseColor("#6E9BFF"),
-        Color.parseColor("#3DDC84"),
-        Color.parseColor("#F59E0B")
-    };
-    private final int[] gyroColors = new int[] {
-        Color.parseColor("#A78BFA"),
-        Color.parseColor("#38BDF8"),
-        Color.parseColor("#FB7185")
-    };
+    private final int[] motionColors = new int[3];
+    private final int[] rotationColors = new int[3];
 
-    public WaveformView(Context context) {
+    public WaveformView(Context context, MaterialYouPalette p) {
         super(context);
-        bgPaint.setColor(Color.parseColor("#0B1120"));
-        gridPaint.setColor(Color.parseColor("#1E293B"));
-        gridPaint.setStrokeWidth(1.5f);
-        labelPaint.setColor(Color.parseColor("#94A3B8"));
-        labelPaint.setTextSize(28f);
+        this.density = context.getResources().getDisplayMetrics().density;
+
+        bgPaint.setColor(p.surfaceContainerLow);
+        dividerPaint.setColor(MaterialYouPalette.withAlpha(p.outlineVariant, 0.55f));
+        dividerPaint.setStrokeWidth(dp(1f));
+        zeroLinePaint.setColor(MaterialYouPalette.withAlpha(p.outlineVariant, 0.28f));
+        zeroLinePaint.setStrokeWidth(dp(1f));
+
+        labelPaint.setColor(MaterialYouPalette.withAlpha(p.onSurfaceVariant, 0.85f));
+        labelPaint.setTextSize(sp(11.5f));
+        labelPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+
         linePaint.setStyle(Paint.Style.STROKE);
-        linePaint.setStrokeWidth(3.2f);
+        linePaint.setStrokeWidth(dp(2.2f));
         linePaint.setStrokeCap(Paint.Cap.ROUND);
         linePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        // Harmonious Material You tonal series colors
+        motionColors[0] = p.primary;
+        motionColors[1] = p.success;
+        motionColors[2] = p.tertiary;
+
+        rotationColors[0] = p.tertiary;
+        rotationColors[1] = p.primary;
+        rotationColors[2] = MaterialYouPalette.withAlpha(p.onSurfaceVariant, 0.7f);
     }
 
     public void pushSample(float x, float y, float z, float wx, float wy, float wz) {
@@ -66,46 +76,60 @@ public final class WaveformView extends View {
         super.onDraw(canvas);
         float w = getWidth();
         float h = getHeight();
-        canvas.drawRoundRect(0, 0, w, h, 24f, 24f, bgPaint);
+        float radius = dp(20f);
+        float padX = dp(14f);
+
+        canvas.drawRoundRect(0, 0, w, h, radius, radius, bgPaint);
 
         float mid = h * 0.5f;
-        // Grid lines
-        for (int i = 1; i <= 3; i++) {
-            float y = h * i / 4f;
-            canvas.drawLine(16f, y, w - 16f, y, gridPaint);
-        }
-        canvas.drawText("LINEAR_ACC (m/s^2)  X/Y/Z", 24f, 34f, labelPaint);
-        canvas.drawText("GYRO (rad/s)        X/Y/Z", 24f, mid + 34f, labelPaint);
+        canvas.drawLine(padX, mid, w - padX, mid, dividerPaint);
+
+        float topPlotStart = dp(28f);
+        float topPlotEnd = mid - dp(10f);
+        float botPlotStart = mid + dp(28f);
+        float botPlotEnd = h - dp(10f);
+
+        canvas.drawLine(padX, (topPlotStart + topPlotEnd) * 0.5f, w - padX, (topPlotStart + topPlotEnd) * 0.5f, zeroLinePaint);
+        canvas.drawLine(padX, (botPlotStart + botPlotEnd) * 0.5f, w - padX, (botPlotStart + botPlotEnd) * 0.5f, zeroLinePaint);
+
+        canvas.drawText("Motion", padX, dp(19f), labelPaint);
+        canvas.drawText("Rotation", padX, mid + dp(19f), labelPaint);
 
         if (count < 2) return;
 
-        // Top half: Linear Acceleration [-3.5, +3.5] (shows fine hand tremor, tap shocks & gait)
-        drawSeries(canvas, ax, 44f, mid - 12f, 3.5f, accColors[0]);
-        drawSeries(canvas, ay, 44f, mid - 12f, 3.5f, accColors[1]);
-        drawSeries(canvas, az, 44f, mid - 12f, 3.5f, accColors[2]);
+        drawSeries(canvas, ax, topPlotStart, topPlotEnd, 3.2f, motionColors[0], padX);
+        drawSeries(canvas, ay, topPlotStart, topPlotEnd, 3.2f, motionColors[1], padX);
+        drawSeries(canvas, az, topPlotStart, topPlotEnd, 3.2f, motionColors[2], padX);
 
-        // Bottom half: Gyroscope [-0.65, +0.65]
-        drawSeries(canvas, gx, mid + 44f, h - 14f, 0.65f, gyroColors[0]);
-        drawSeries(canvas, gy, mid + 44f, h - 14f, 0.65f, gyroColors[1]);
-        drawSeries(canvas, gz, mid + 44f, h - 14f, 0.65f, gyroColors[2]);
+        drawSeries(canvas, gx, botPlotStart, botPlotEnd, 0.65f, rotationColors[0], padX);
+        drawSeries(canvas, gy, botPlotStart, botPlotEnd, 0.65f, rotationColors[1], padX);
+        drawSeries(canvas, gz, botPlotStart, botPlotEnd, 0.65f, rotationColors[2], padX);
     }
 
-    private void drawSeries(Canvas canvas, float[] buf, float top, float bottom, float range, int color) {
-        float w = getWidth() - 32f;
+    private void drawSeries(Canvas canvas, float[] buf, float top, float bottom, float range, int color, float padX) {
+        float w = getWidth() - padX * 2f;
         float center = (top + bottom) * 0.5f;
-        float halfH = (bottom - top) * 0.45f;
+        float halfH = (bottom - top) * 0.44f;
         int start = (head - count + CAPACITY) % CAPACITY;
 
         path.reset();
         for (int i = 0; i < count; i++) {
             float val = buf[(start + i) % CAPACITY];
             float clamped = Math.max(-range, Math.min(range, val));
-            float px = 16f + (w * i) / (CAPACITY - 1);
+            float px = padX + (w * i) / (CAPACITY - 1);
             float py = center - (clamped / range) * halfH;
             if (i == 0) path.moveTo(px, py);
             else path.lineTo(px, py);
         }
         linePaint.setColor(color);
         canvas.drawPath(path, linePaint);
+    }
+
+    private float dp(float v) {
+        return v * density;
+    }
+
+    private float sp(float v) {
+        return v * getResources().getDisplayMetrics().scaledDensity;
     }
 }
