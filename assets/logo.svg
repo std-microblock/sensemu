@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <!-- Minimalist 3-axis gyroscope rings (Sensor) -->
+  <ellipse cx="64" cy="64" rx="48" ry="20" transform="rotate(-28 64 64)"
+    stroke="#6E9BFF" stroke-width="6" stroke-linecap="round"/>
+  <ellipse cx="64" cy="64" rx="48" ry="20" transform="rotate(28 64 64)"
+    stroke="#6E9BFF" stroke-width="6" stroke-linecap="round"/>
+  <!-- Minimalist Android sensor core -->
+  <circle cx="64" cy="64" r="16" stroke="#3DDC84" stroke-width="6.5"/>
+  <circle cx="64" cy="64" r="5" fill="#3DDC84"/>
+  <!-- Axis tick accents -->
+  <circle cx="107" cy="41" r="4" fill="#3DDC84"/>
+  <circle cx="21" cy="87" r="4" fill="#3DDC84"/>
+</svg>

@@ -1,0 +1,10 @@
+node_modules/
+build/
+.xmake/
+dist/
+*.apk
+*.idsig
+*.keystore
+*.log
+.DS_Store
+Thumbs.db
