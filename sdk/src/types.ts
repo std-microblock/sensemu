@@ -5,22 +5,16 @@ export type SensemuPreset =
   | 'desk_touch'
   | 'shake'
 
+export type SensemuActivePreset = Exclude<SensemuPreset, 'passthrough'>
 export type SensemuStepMode = 'passthrough' | 'override'
 export type SensemuDirectChannelPolicy = 'monitor' | 'block'
 
-export interface SensemuClientOptions {
-  /** ADB device serial. If omitted, uses the default connected device. */
-  serial?: string
-  /** Path to `adb` binary (default: "adb"). */
-  adbPath?: string
-  /** Device-side HTTP control port (default: 17920). */
-  devicePort?: number
-  /** Local forwarded port on host (default: same as devicePort). */
-  localPort?: number
-  /** Auto-run `adb forward` on first request (default: true). */
-  autoForward?: boolean
-  /** Request timeout in ms (default: 3000). */
-  timeoutMs?: number
+export interface SensemuEnableInput {
+  preset?: SensemuActivePreset
+}
+
+export interface SensemuPresetInput {
+  preset: SensemuPreset
 }
 
 export interface SensemuPoseInput {
@@ -31,6 +25,11 @@ export interface SensemuPoseInput {
   proximity?: number
   pressure?: number
   deviceOrientation?: number
+}
+
+export interface SensemuShakeInput {
+  durationMs?: number
+  intensity?: number
 }
 
 export interface SensemuConfigInput {
@@ -53,7 +52,7 @@ export interface SensemuDirectChannelRecord {
 }
 
 export interface SensemuStatus {
-  ok: boolean
+  ok: true
   version: string
   active: boolean
   preset: SensemuPreset
@@ -109,7 +108,18 @@ export interface SensemuHardwareSensor {
 }
 
 export interface SensemuSensorsResponse {
-  ok: boolean
+  ok: true
   count: number
   sensors: SensemuHardwareSensor[]
 }
+
+export interface SensemuOkResponse {
+  ok: true
+}
+
+export interface SensemuErrorResponse {
+  ok: false
+  error: string
+}
+
+export type SensemuResponse<T> = T | SensemuErrorResponse

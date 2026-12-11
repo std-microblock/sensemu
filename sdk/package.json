@@ -1,7 +1,7 @@
 {
   "name": "sensemu",
   "version": "0.1.0",
-  "description": "Physically coherent 6-DoF Android sensor emulator SDK & CLI (system_server only, zero app injection)",
+  "description": "Protocol-only TypeScript SDK & CLI for sensemu Android 6-DoF sensor emulator",
   "type": "module",
   "license": "MIT",
   "engines": {

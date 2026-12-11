@@ -30,7 +30,7 @@ SensorService (system_server)
         ▲
         │ SensorDevice::poll() [sensemu 6-DoF 物理引擎 + DirectChannel 监控]
         │      ▲
-        │      └── http://127.0.0.1:17920  <-- 自检 App / ADB CLI / TS SDK
+        │      └── http://127.0.0.1:17920  <-- 自检 App / HTTP CLI / TS SDK
 原厂 Sensor HAL（100% 保留真机全部硬件传感器元信息）
 ```
 
@@ -48,13 +48,15 @@ adb install --no-incremental -r build/sensemu.apk
 
 ## TypeScript SDK
 
+SDK 仅封装 HTTP 协议，不负责 ADB 转发；在宿主机调用时请自行转发端口（如 `adb forward tcp:17920 tcp:17920`），或传入自定义 `transport`。
+
 ```ts
 import { createSensemuClient } from 'sensemu'
 
-const sensor = createSensemuClient({ serial: 'd17d3990' })
+const sensor = createSensemuClient({ baseUrl: 'http://127.0.0.1:17920' })
 
 await sensor.enable('handheld_browse')
-await sensor.impulse({ type: 'tap', nx: 0.65, ny: 0.35, intensity: 1.4, durationMs: 65 })
+await sensor.setPose({ pitchDeg: 45, lux: 320 })
 await sensor.setPreset('handheld_walk')
 await sensor.shake(1200)
 
@@ -70,7 +72,7 @@ await sensor.disable() // 恢复原厂硬件透传
 npx sensemu status --pretty
 npx sensemu enable handheld_browse
 npx sensemu preset handheld_walk
-npx sensemu tap --nx 0.6 --ny 0.4 --intensity 1.3
+npx sensemu pose --pitch 45 --lux 320
 npx sensemu shake --duration 1200
 npx sensemu disable
 ```

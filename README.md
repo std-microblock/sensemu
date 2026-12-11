@@ -20,20 +20,6 @@ Physically coherent 6-DoF Android sensor emulator (`system_server` only, zero ta
   <img src="assets/screen-walk.png" width="260" alt="Handheld Walk" />
 </p>
 
-## Architecture
-
-```text
-App (Java SensorManager / Native ASensorManager)   <-- zero injection
-        ▲
-        │ BitTube
-SensorService (system_server)
-        ▲
-        │ SensorDevice::poll() [sensemu 6-DoF physics + DirectChannel monitor]
-        │      ▲
-        │      └── http://127.0.0.1:17920  <-- App UI / ADB CLI / TS SDK
-Hardware Sensor HAL (51 real hardware sensors preserved)
-```
-
 ## Quick Start
 
 ```bash
@@ -48,13 +34,15 @@ adb install --no-incremental -r build/sensemu.apk
 
 ## Usage (TypeScript SDK)
 
+The SDK is protocol-only (HTTP JSON, no ADB management). Forward the control port yourself when calling from a host (e.g. `adb forward tcp:17920 tcp:17920`), or supply a custom `transport`.
+
 ```ts
 import { createSensemuClient } from 'sensemu'
 
-const sensor = createSensemuClient({ serial: 'd17d3990' })
+const sensor = createSensemuClient({ baseUrl: 'http://127.0.0.1:17920' })
 
 await sensor.enable('handheld_browse')
-await sensor.impulse({ type: 'tap', nx: 0.65, ny: 0.35, intensity: 1.4, durationMs: 65 })
+await sensor.setPose({ pitchDeg: 45, lux: 320 })
 await sensor.setPreset('handheld_walk')
 await sensor.shake(1200)
 
@@ -70,7 +58,7 @@ await sensor.disable() // back to hardware passthrough
 npx sensemu status --pretty
 npx sensemu enable handheld_browse
 npx sensemu preset handheld_walk
-npx sensemu tap --nx 0.6 --ny 0.4 --intensity 1.3
+npx sensemu pose --pitch 45 --lux 320
 npx sensemu shake --duration 1200
 npx sensemu disable
 ```

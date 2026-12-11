@@ -4,8 +4,12 @@ set_languages("c++17", "c17")
 
 add_rules("mode.debug", "mode.release")
 
--- Resolve TouchIP inference package from xmake repository (supports git URL or local checkout via TOUCHIP_REPO)
-add_repositories("touchip-repo " .. (os.getenv("TOUCHIP_REPO") or "../touchip"))
+-- Resolve TouchIP inference package from xmake repository (env TOUCHIP_REPO -> local ../touchip -> GitHub)
+local touchip_repo = os.getenv("TOUCHIP_REPO")
+if not touchip_repo or #touchip_repo == 0 then
+    touchip_repo = os.isdir("../touchip") and "../touchip" or "https://github.com/std-microblock/touchip.git"
+end
+add_repositories("touchip-repo " .. touchip_repo)
 add_requires("touchip")
 
 local sh_root = "third_party/shadowhook/shadowhook/src/main/cpp"
