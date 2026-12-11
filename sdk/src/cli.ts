@@ -40,7 +40,6 @@ Usage:
   sensemu disable
   sensemu preset <passthrough|handheld_browse|handheld_walk|desk_touch|shake>
   sensemu pose [--pitch <deg>] [--roll <deg>] [--yaw <deg>] [--lux <n>] [--proximity <cm>]
-  sensemu tap [--nx 0.5] [--ny 0.5] [--intensity 1.0] [--duration 65]
   sensemu shake [--duration 1200] [--intensity 1.0]
   sensemu config [--step-mode passthrough|override] [--dc-policy monitor|block] [--noise 1.0]
   sensemu sensors`)
@@ -77,15 +76,6 @@ Usage:
         yawDeg: flags.yaw !== undefined ? Number(flags.yaw) : undefined,
         lux: flags.lux !== undefined ? Number(flags.lux) : undefined,
         proximity: flags.proximity !== undefined ? Number(flags.proximity) : undefined,
-      })
-      break
-    case 'tap':
-      out = await client.impulse({
-        type: 'tap',
-        nx: flags.nx !== undefined ? Number(flags.nx) : 0.5,
-        ny: flags.ny !== undefined ? Number(flags.ny) : 0.5,
-        intensity: flags.intensity !== undefined ? Number(flags.intensity) : 1.0,
-        durationMs: flags.duration !== undefined ? Number(flags.duration) : 65,
       })
       break
     case 'shake':

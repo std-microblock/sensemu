@@ -51,17 +51,6 @@ struct PoseConfig {
     int deviceOrientation = 0; // 0=portrait, 1=landscape-left, 3=landscape-right
 };
 
-struct ImpulseEvent {
-    int kind = 0; // 0=tap, 1=swipe, 2=shake
-    int64_t startNs = 0;
-    int64_t durationNs = 0;
-    float nx = 0.5f;
-    float ny = 0.5f;
-    float nx2 = 0.5f;
-    float ny2 = 0.5f;
-    float intensity = 1.0f;
-};
-
 struct SensorOverride {
     int32_t type = 0;
     float values[6] = {};
@@ -109,9 +98,7 @@ public:
     void setNoiseScale(float scale);
     float getNoiseScale() const;
 
-    void addImpulse(int kind, float nx, float ny, float nx2, float ny2, float intensity, int durationMs);
     void triggerShake(int durationMs, float intensity);
-    void notifyExternalStep();
 
     void setOverride(int32_t sensorType, const float* values, int count, int durationMs);
     void clearOverride(int32_t sensorType);
@@ -170,12 +157,7 @@ private:
     Vec3 gravity_;     // m/s^2 in body frame
     Vec3 mag_;         // uT in body frame
 
-    // Multi-timescale pink/OU stochastic processes (1/f spectrum + human micro-tremor)
-    Vec3 ouSlowAng_;   // slow wrist posture wander (tau ~ 4.5s)
-    Vec3 ouMidAng_;    // medium hand sway (tau ~ 0.9s)
-    Vec3 ouFastAng_;   // physiological tremor 4-7Hz (tau ~ 0.08s)
-    Vec3 ouSlowAcc_;   // medium hand drift acc (tau ~ 0.6s)
-    Vec3 ouFastAcc_;   // fine muscle tremor acc (tau ~ 0.06s)
+    // Slow ambient & MEMS thermal bias drift (kinematics come 100% from TouchipStream ML)
     float ouLux_ = 0.0f;
     float ouPressure_ = 0.0f;
 
@@ -183,12 +165,9 @@ private:
     int64_t nextShiftNs_ = 0;
     Vec3 shiftOffsetRad_{0.0f, 0.0f, 0.0f};
 
-    // Asymmetric human gait generator (step-to-step cadence & amplitude jitter)
+    // Walk step counter cadence (used only when stepMode == Override)
     float walkPhase_ = 0.0f;
     float walkFreqHz_ = 1.82f;
-    float walkAmpScale_ = 1.0f;
-    int walkFootSign_ = 1; // alternates +1 (right) / -1 (left) each step
-    float extStepPulse_ = 0.0f;
 
     // Realistic per-boot MEMS zero-biases with ultra-slow thermal drift
     Vec3 biasAcc_{0.042f, -0.031f, 0.058f};
@@ -201,10 +180,6 @@ private:
     uint64_t stepCount_ = 2140;
     bool pendingStepTick_ = false;
     bool onChangeDirty_ = false;
-
-    static constexpr int kMaxImpulses = 8;
-    ImpulseEvent impulses_[kMaxImpulses];
-    int impulseCount_ = 0;
 
     static constexpr int kMaxOverrides = 16;
     SensorOverride overrides_[kMaxOverrides];

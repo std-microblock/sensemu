@@ -89,10 +89,7 @@ ssize_t hookedPoll(void* self, ASensorEvent* buffer, size_t count) {
         ASensorEvent& ev = buffer[i];
 
         if (ev.type == kTypeStepCounter && engine.getStepMode() == StepMode::Passthrough) {
-            uint64_t prev = g_lastExternalStepCount.exchange(ev.u64.step_counter, std::memory_order_relaxed);
-            if (prev > 0 && ev.u64.step_counter > prev) {
-                engine.notifyExternalStep();
-            }
+            g_lastExternalStepCount.store(ev.u64.step_counter, std::memory_order_relaxed);
             continue;
         }
 

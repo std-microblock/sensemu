@@ -3,7 +3,6 @@ import { promisify } from 'node:util'
 import type {
   SensemuClientOptions,
   SensemuConfigInput,
-  SensemuImpulseInput,
   SensemuOverrideInput,
   SensemuPoseInput,
   SensemuPreset,
@@ -115,12 +114,8 @@ export class SensemuClient {
     return this.request<SensemuStatus>('POST', '/pose', pose)
   }
 
-  impulse(input: SensemuImpulseInput): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>('POST', '/impulse', input)
-  }
-
   shake(durationMs = 1200, intensity = 1.0): Promise<{ ok: boolean }> {
-    return this.impulse({ type: 'shake', durationMs, intensity })
+    return this.request<{ ok: boolean }>('POST', '/shake', { durationMs, intensity })
   }
 
   config(cfg: SensemuConfigInput): Promise<SensemuStatus> {

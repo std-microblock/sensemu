@@ -225,31 +225,6 @@ float PhysicsEngine::getNoiseScale() const {
     return noiseScale_;
 }
 
-void PhysicsEngine::addImpulse(int kind, float nx, float ny, float nx2, float ny2, float intensity, int durationMs) {
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        int64_t now = nowBoottimeNs();
-        int dur = std::clamp(durationMs, 15, 3000);
-        ImpulseEvent ev;
-        ev.kind = kind;
-        ev.startNs = now;
-        ev.durationNs = static_cast<int64_t>(dur) * 1000000LL;
-        ev.nx = std::clamp(nx, 0.0f, 1.0f);
-        ev.ny = std::clamp(ny, 0.0f, 1.0f);
-        ev.nx2 = std::clamp(nx2, 0.0f, 1.0f);
-        ev.ny2 = std::clamp(ny2, 0.0f, 1.0f);
-        ev.intensity = std::clamp(intensity, 0.1f, 3.0f);
-
-        if (impulseCount_ < kMaxImpulses) {
-            impulses_[impulseCount_++] = ev;
-        } else {
-            for (int i = 1; i < kMaxImpulses; ++i) impulses_[i - 1] = impulses_[i];
-            impulses_[kMaxImpulses - 1] = ev;
-        }
-    }
-    TouchipStream::instance().onImpulse(kind, nx, ny, nx2, ny2, durationMs);
-}
-
 void PhysicsEngine::triggerShake(int durationMs, float intensity) {
     std::lock_guard<std::mutex> lk(mu_);
     int64_t now = nowBoottimeNs();
@@ -263,11 +238,6 @@ void PhysicsEngine::triggerShake(int durationMs, float intensity) {
     shakeIntensity_ = std::clamp(intensity, 0.2f, 3.0f);
     preset_ = Preset::Shake;
     onChangeDirty_ = true;
-}
-
-void PhysicsEngine::notifyExternalStep() {
-    std::lock_guard<std::mutex> lk(mu_);
-    extStepPulse_ = 1.0f;
 }
 
 void PhysicsEngine::setOverride(int32_t sensorType, const float* values, int count, int durationMs) {
@@ -409,126 +379,55 @@ void PhysicsEngine::stepLocked(int64_t nowNs) {
     float t = static_cast<float>(nowNs - originNs_) * 1e-9f;
     float ns = noiseScale_;
 
-    // 1. Multi-timescale pink-like OU stochastic wander (slow posture + mid sway + fine tremor)
+    // 1. Slow ambient & MEMS bias drift
     auto ouStep = [&](float& x, float tau, float sigma) {
         float decay = std::exp(-dt / tau);
         x = x * decay + sigma * std::sqrt(std::max(0.0f, 1.0f - decay * decay)) * nextGaussian();
     };
-
-    float slowAngS = 0.055f * ns;
-    float midAngS = 0.032f * ns;
-    float fastAngS = 0.008f * ns;
-    float slowAccS = 0.18f * ns;
-    float fastAccS = 0.07f * ns;
-
-    if (preset_ == Preset::DeskTouch) {
-        slowAngS = 0.0012f * ns;
-        midAngS = 0.0008f * ns;
-        fastAngS = 0.0005f * ns;
-        slowAccS = 0.006f * ns;
-        fastAccS = 0.004f * ns;
-    } else if (preset_ == Preset::HandheldWalk) {
-        slowAngS = 0.075f * ns;
-        midAngS = 0.055f * ns;
-        fastAngS = 0.016f * ns;
-        slowAccS = 0.35f * ns;
-        fastAccS = 0.15f * ns;
-    }
-
-    ouStep(ouSlowAng_.x, 4.5f, slowAngS);
-    ouStep(ouSlowAng_.y, 5.2f, slowAngS);
-    ouStep(ouSlowAng_.z, 6.8f, slowAngS * 1.4f);
-    ouStep(ouMidAng_.x, 0.95f, midAngS);
-    ouStep(ouMidAng_.y, 1.15f, midAngS);
-    ouStep(ouMidAng_.z, 1.35f, midAngS);
-    ouStep(ouFastAng_.x, 0.08f, fastAngS);
-    ouStep(ouFastAng_.y, 0.09f, fastAngS);
-    ouStep(ouFastAng_.z, 0.10f, fastAngS);
-
-    ouStep(ouSlowAcc_.x, 0.55f, slowAccS);
-    ouStep(ouSlowAcc_.y, 0.55f, slowAccS);
-    ouStep(ouSlowAcc_.z, 0.45f, slowAccS);
-    ouStep(ouFastAcc_.x, 0.06f, fastAccS);
-    ouStep(ouFastAcc_.y, 0.06f, fastAccS);
-    ouStep(ouFastAcc_.z, 0.06f, fastAccS);
-
     ouStep(ouLux_, 6.0f, 14.0f * ns);
     ouStep(ouPressure_, 25.0f, 0.05f * ns);
-
-    // Ultra-slow thermal bias drift (MEMS characteristic)
     ouStep(biasGyro_.x, 120.0f, 0.0004f);
     ouStep(biasGyro_.y, 120.0f, 0.0004f);
     ouStep(biasGyro_.z, 120.0f, 0.0004f);
 
-    // Occasional natural hand grip micro-reposition (every 3.5..8.5s)
+    // Occasional subtle hand grip shift (every 3.5..8.5s)
     if (preset_ == Preset::HandheldBrowse || preset_ == Preset::HandheldWalk) {
         if (nowNs >= nextShiftNs_) {
-            shiftOffsetRad_.x = (nextUniform() - 0.5f) * 10.0f * kDeg2Rad; // +-5 deg pitch
-            shiftOffsetRad_.y = (nextUniform() - 0.5f) * 8.0f * kDeg2Rad;  // +-4 deg roll
-            shiftOffsetRad_.z = (nextUniform() - 0.5f) * 14.0f * kDeg2Rad; // +-7 deg yaw
+            shiftOffsetRad_.x = (nextUniform() - 0.5f) * 10.0f * kDeg2Rad;
+            shiftOffsetRad_.y = (nextUniform() - 0.5f) * 8.0f * kDeg2Rad;
+            shiftOffsetRad_.z = (nextUniform() - 0.5f) * 14.0f * kDeg2Rad;
             nextShiftNs_ = nowNs + static_cast<int64_t>((3.5f + 5.0f * nextUniform()) * 1e9f);
         }
     } else {
         shiftOffsetRad_ = {0.0f, 0.0f, 0.0f};
     }
 
-    // 2. Target orientation & preset-specific kinematics
-    float targetPitch = pose_.pitchDeg * kDeg2Rad + shiftOffsetRad_.x;
-    float targetRoll = pose_.rollDeg * kDeg2Rad + shiftOffsetRad_.y;
-    float targetYaw = pose_.yawDeg * kDeg2Rad + shiftOffsetRad_.z;
-
-    Vec3 gaitAcc{0.0f, 0.0f, 0.0f};
-    Vec3 shakeOmega{0.0f, 0.0f, 0.0f};
-    Vec3 shakeAcc{0.0f, 0.0f, 0.0f};
-
-    if (preset_ == Preset::HandheldBrowse) {
-        // Natural breathing (~0.24 Hz) + incommensurate wrist drift + physiological tremor
-        targetPitch += 0.028f * std::sin(2.0f * kPi * 0.24f * t)
-                     + 0.012f * std::sin(2.0f * kPi * 0.67f * t + 1.1f)
-                     + ouSlowAng_.x + ouMidAng_.x + ouFastAng_.x;
-        targetRoll  += 0.024f * std::sin(2.0f * kPi * 0.17f * t + 0.5f)
-                     + 0.011f * std::sin(2.0f * kPi * 0.59f * t + 2.3f)
-                     + ouSlowAng_.y + ouMidAng_.y + ouFastAng_.y;
-        targetYaw   += 0.032f * std::sin(2.0f * kPi * 0.11f * t + 0.8f)
-                     + ouSlowAng_.z + ouMidAng_.z + ouFastAng_.z;
-    } else if (preset_ == Preset::HandheldWalk) {
-        // Asymmetric human gait with step-to-step cadence & amplitude jitter
+    // Walk step counter cadence & world position advance
+    if (preset_ == Preset::HandheldWalk) {
         walkPhase_ += 2.0f * kPi * walkFreqHz_ * dt;
         if (walkPhase_ >= 2.0f * kPi) {
             walkPhase_ -= 2.0f * kPi;
-            walkFootSign_ = -walkFootSign_;
             walkFreqHz_ = std::clamp(1.82f + 0.11f * nextGaussian(), 1.55f, 2.15f);
-            walkAmpScale_ = std::clamp(1.0f + 0.16f * nextGaussian(), 0.72f, 1.32f);
             if (stepMode_ == StepMode::Override) {
                 stepCount_ += 1;
                 pendingStepTick_ = true;
             }
         }
-        // Asymmetric heel-strike impulse shape (sharper peak around phase ~ 0.9 rad, softer recovery)
-        float heelStrike = std::exp(-std::pow((walkPhase_ - 0.9f) / 0.55f, 2.0f));
-        float pushOff = std::exp(-std::pow((walkPhase_ - 4.1f) / 0.75f, 2.0f));
-        float amp = walkAmpScale_;
-
-        targetPitch += (0.068f * std::sin(walkPhase_) + 0.025f * heelStrike) * amp
-                     + ouSlowAng_.x + ouMidAng_.x + ouFastAng_.x;
-        targetRoll  += (0.055f * walkFootSign_ * std::sin(walkPhase_ * 0.5f + 0.3f)) * amp
-                     + ouSlowAng_.y + ouMidAng_.y + ouFastAng_.y;
-        targetYaw   += (0.042f * walkFootSign_ * std::cos(walkPhase_ * 0.5f)) * amp
-                     + ouSlowAng_.z + ouMidAng_.z + ouFastAng_.z;
-
-        // Vertical bounce with sharp heel strike + asymmetric lateral sway per foot
-        gaitAcc.y = amp * (2.6f * heelStrike - 1.15f * std::cos(walkPhase_) + 0.65f * pushOff);
-        gaitAcc.z = amp * (1.15f * heelStrike - 0.55f * std::sin(walkPhase_));
-        gaitAcc.x = amp * walkFootSign_ * (0.78f * std::sin(walkPhase_) + 0.32f * heelStrike);
-
-        // Advance world position slowly for POSE_6DOF
         prevPosition_ = position_;
         position_.y += 1.25f * dt;
-    } else if (preset_ == Preset::DeskTouch) {
-        targetPitch += ouSlowAng_.x + ouFastAng_.x;
-        targetRoll  += ouSlowAng_.y + ouFastAng_.y;
-        targetYaw   += ouSlowAng_.z + ouFastAng_.z;
-    } else if (preset_ == Preset::Shake) {
+    }
+
+    // 2. Unified TouchIP ML kinematics (Idle + Touch) & explicit Shake gesture
+    float targetPitch = pose_.pitchDeg * kDeg2Rad + shiftOffsetRad_.x;
+    float targetRoll = pose_.rollDeg * kDeg2Rad + shiftOffsetRad_.y;
+    float targetYaw = pose_.yawDeg * kDeg2Rad + shiftOffsetRad_.z;
+
+    Vec3 mlAcc{0.0f, 0.0f, 0.0f};
+    Vec3 mlGyro{0.0f, 0.0f, 0.0f};
+    Vec3 shakeOmega{0.0f, 0.0f, 0.0f};
+    Vec3 shakeAcc{0.0f, 0.0f, 0.0f};
+
+    if (preset_ == Preset::Shake) {
         float f = 3.35f + 0.25f * std::sin(1.7f * t);
         float s = std::sin(2.0f * kPi * f * t);
         float c = std::cos(2.0f * kPi * f * t);
@@ -540,66 +439,12 @@ void PhysicsEngine::stepLocked(int64_t nowNs) {
         shakeAcc.x = 14.8f * k * s;
         shakeAcc.y = 5.4f * k * c;
         shakeAcc.z = 3.9f * k * std::sin(2.0f * kPi * (f * 1.27f) * t);
+    } else {
+        TouchipStream::instance().sample(nowNs, preset_, pose_.deviceOrientation, mlAcc, mlGyro);
     }
 
-    if (extStepPulse_ > 0.01f) {
-        gaitAcc.y += 1.1f * extStepPulse_;
-        gaitAcc.z += 0.45f * extStepPulse_;
-        extStepPulse_ *= std::exp(-dt / 0.16f);
-    }
-
-    // 3. Active touch / swipe impulses
-    Vec3 impOmega{0.0f, 0.0f, 0.0f};
-    Vec3 impAcc{0.0f, 0.0f, 0.0f};
-    int alive = 0;
-    for (int i = 0; i < impulseCount_; ++i) {
-        const auto& imp = impulses_[i];
-        int64_t ageNs = nowNs - imp.startNs;
-        if (ageNs < 0 || ageNs > imp.durationNs + 90000000LL) {
-            continue;
-        }
-        impulses_[alive++] = imp;
-        float ageSec = static_cast<float>(ageNs) * 1e-9f;
-        float durSec = std::max(0.02f, static_cast<float>(imp.durationNs) * 1e-9f);
-
-        if (imp.kind == 0) {
-            float env = std::exp(-ageSec / 0.036f) * std::sin(2.0f * kPi * 13.5f * ageSec);
-            float armX = (imp.nx - 0.5f) * 2.0f;
-            float armY = (0.5f - imp.ny) * 2.0f;
-            impAcc.z -= 0.72f * imp.intensity * env;
-            impAcc.x += 0.14f * imp.intensity * armX * env;
-            impAcc.y += 0.14f * imp.intensity * armY * env;
-            impOmega.x -= 0.18f * imp.intensity * armY * env;
-            impOmega.y += 0.15f * imp.intensity * armX * env;
-        } else if (imp.kind == 1) {
-            if (ageSec <= durSec) {
-                float u = ageSec / durSec;
-                float bell = std::sin(kPi * u);
-                float dx = imp.nx2 - imp.nx;
-                float dy = imp.ny2 - imp.ny;
-                impAcc.x += 0.34f * imp.intensity * dx * bell;
-                impAcc.y -= 0.34f * imp.intensity * dy * bell;
-                impAcc.z -= 0.18f * imp.intensity * bell;
-                impOmega.x += 0.14f * imp.intensity * dy * bell;
-                impOmega.y += 0.14f * imp.intensity * dx * bell;
-            }
-        }
-    }
-    impulseCount_ = alive;
-
-    // 4. Exact quaternion kinematics: dq/dt = 0.5 * q * (0, omega)
-    // When TouchIP unified streaming ML model is active (for non-Shake presets),
-    // it drives BOTH Idle and Touch linearAcc & gyro seamlessly with a gentle posture anchor!
-    Vec3 mlAcc{0.0f, 0.0f, 0.0f};
-    Vec3 mlGyro{0.0f, 0.0f, 0.0f};
-    bool useMlStream = (preset_ != Preset::Shake) &&
-                       TouchipStream::instance().sample(nowNs, preset_, pose_.deviceOrientation, mlAcc, mlGyro);
-
-    Quat qTarget = useMlStream
-        ? eulerToQuat(pose_.pitchDeg * kDeg2Rad + shiftOffsetRad_.x,
-                      pose_.rollDeg * kDeg2Rad + shiftOffsetRad_.y,
-                      pose_.yawDeg * kDeg2Rad + shiftOffsetRad_.z)
-        : eulerToQuat(targetPitch, targetRoll, targetYaw);
+    // 3. Exact quaternion kinematics: dq/dt = 0.5 * q * (0, omega)
+    Quat qTarget = eulerToQuat(targetPitch, targetRoll, targetYaw);
     Quat qErr = quatMul(quatConj(q_), qTarget);
     if (qErr.w < 0.0f) {
         qErr.w = -qErr.w;
@@ -608,17 +453,15 @@ void PhysicsEngine::stepLocked(int64_t nowNs) {
         qErr.z = -qErr.z;
     }
 
-    if (useMlStream) {
-        // Gentle anchor spring (kp=0.85) prevents long-term drift without damping ML dynamics
+    if (preset_ == Preset::Shake) {
+        omega_.x = 14.0f * 2.0f * qErr.x + shakeOmega.x;
+        omega_.y = 14.0f * 2.0f * qErr.y + shakeOmega.y;
+        omega_.z = 14.0f * 2.0f * qErr.z + shakeOmega.z;
+    } else {
         constexpr float kMlAnchorKp = 0.85f;
         omega_.x = kMlAnchorKp * 2.0f * qErr.x + mlGyro.x * ns;
         omega_.y = kMlAnchorKp * 2.0f * qErr.y + mlGyro.y * ns;
         omega_.z = kMlAnchorKp * 2.0f * qErr.z + mlGyro.z * ns;
-    } else {
-        float kp = (preset_ == Preset::Shake) ? 14.0f : 4.2f;
-        omega_.x = kp * 2.0f * qErr.x + impOmega.x + shakeOmega.x;
-        omega_.y = kp * 2.0f * qErr.y + impOmega.y + shakeOmega.y;
-        omega_.z = kp * 2.0f * qErr.z + impOmega.z + shakeOmega.z;
     }
 
     prevQ_ = q_;
@@ -637,18 +480,16 @@ void PhysicsEngine::stepLocked(int64_t nowNs) {
     qGame_.z += 0.5f * dt * dqGame.z;
     qGame_ = normalizeQuat(qGame_);
 
-    // 5. Physically consistent derived vectors
+    // 4. Physically consistent derived vectors for all 24 Android sensors
     gravity_ = rotateInverse(q_, {0.0f, 0.0f, kGravity});
     mag_ = rotateInverse(q_, worldMag_);
 
-    if (useMlStream) {
+    if (preset_ == Preset::Shake) {
+        linearAcc_ = shakeAcc;
+    } else {
         linearAcc_.x = mlAcc.x * ns;
         linearAcc_.y = mlAcc.y * ns;
         linearAcc_.z = mlAcc.z * ns;
-    } else {
-        linearAcc_.x = ouSlowAcc_.x + ouFastAcc_.x + gaitAcc.x + impAcc.x + shakeAcc.x;
-        linearAcc_.y = ouSlowAcc_.y + ouFastAcc_.y + gaitAcc.y + impAcc.y + shakeAcc.y;
-        linearAcc_.z = ouSlowAcc_.z + ouFastAcc_.z + gaitAcc.z + impAcc.z + shakeAcc.z;
     }
 }
 

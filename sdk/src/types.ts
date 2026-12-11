@@ -33,20 +33,6 @@ export interface SensemuPoseInput {
   deviceOrientation?: number
 }
 
-export interface SensemuImpulseInput {
-  type: 'tap' | 'swipe' | 'shake'
-  /** Normalized X coordinate [0, 1] */
-  nx?: number
-  /** Normalized Y coordinate [0, 1] */
-  ny?: number
-  /** Normalized end X for swipe [0, 1] */
-  nx2?: number
-  /** Normalized end Y for swipe [0, 1] */
-  ny2?: number
-  intensity?: number
-  durationMs?: number
-}
-
 export interface SensemuConfigInput {
   stepMode?: SensemuStepMode
   directChannelPolicy?: SensemuDirectChannelPolicy
@@ -71,6 +57,13 @@ export interface SensemuStatus {
   version: string
   active: boolean
   preset: SensemuPreset
+  ml: {
+    loaded: boolean
+    active: boolean
+    chunksGenerated: number
+    touchEventsSeen: number
+    lastError: string
+  }
   stepMode: SensemuStepMode
   directChannelPolicy: SensemuDirectChannelPolicy
   noiseScale: number

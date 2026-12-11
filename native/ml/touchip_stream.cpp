@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
-#include <sys/stat.h>
 
 #include "common/log.h"
 
@@ -15,10 +13,10 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 
 int presetToRegime(Preset preset, int deviceOrientation) {
-    if (preset == Preset::HandheldWalk) return 1; // handheld_walk
-    if (preset == Preset::DeskTouch) return 2;    // desk_touch
-    if (deviceOrientation == 1 || deviceOrientation == 3) return 3; // landscape
-    return 0; // handheld_browse
+    if (preset == Preset::HandheldWalk) return 1;
+    if (preset == Preset::DeskTouch) return 2;
+    if (deviceOrientation == 1 || deviceOrientation == 3) return 3;
+    return 0;
 }
 
 } // namespace
@@ -36,116 +34,26 @@ TouchipStream::~TouchipStream() {
     }
 }
 
-bool TouchipStream::init(const std::string& modelPath) {
-    bool ok = reload(modelPath);
+bool TouchipStream::init() {
     std::lock_guard<std::mutex> lk(mu_);
-    if (!worker_.joinable()) {
-        stop_.store(false);
-        worker_ = std::thread(&TouchipStream::workerLoop, this);
-    }
-    return ok;
-}
-
-bool TouchipStream::reload(const std::string& modelPath) {
-    std::lock_guard<std::mutex> lk(mu_);
-    std::vector<std::string> candidates;
-    if (!modelPath.empty()) {
-        candidates.push_back(modelPath);
-    } else {
-        candidates.push_back(kSystemModelPath);
-        candidates.push_back(kFallbackModelPath);
-    }
-
-    bool ok = false;
-    std::string lastErr;
-    for (const auto& cand : candidates) {
-        std::string err;
-        if (engine_.loadFromFile(cand, &err)) {
-            modelPath_ = cand;
-            ok = true;
-            break;
-        }
-        lastErr = err;
-    }
-
+    std::string err;
+    bool ok = engine_.loadEmbedded(&err);
     loaded_.store(ok);
     if (ok) {
         lastError_.clear();
         tailNs_ = 0;
         std::memset(prevImu_, 0, sizeof(prevImu_));
-        SEMU_LOGI("TouchipStream loaded model: %s", modelPath_.c_str());
+        SEMU_LOGI("TouchipStream loaded embedded TIPW model from .rodata");
     } else {
-        lastError_ = lastErr;
-        SEMU_LOGW("TouchipStream model not loaded: %s", lastErr.c_str());
+        lastError_ = err;
+        SEMU_LOGE("TouchipStream loadEmbedded failed: %s", err.c_str());
+    }
+    if (!worker_.joinable()) {
+        stop_.store(false);
+        worker_ = std::thread(&TouchipStream::workerLoop, this);
     }
     cv_.notify_all();
     return ok;
-}
-
-bool TouchipStream::loadFromBytes(const uint8_t* data, size_t len, bool persistToDisk) {
-    if (!data || len < 16) return false;
-    std::lock_guard<std::mutex> lk(mu_);
-    std::string err;
-    bool ok = engine_.loadFromMemory(data, len, &err);
-    loaded_.store(ok);
-    if (!ok) {
-        lastError_ = err;
-        SEMU_LOGE("TouchipStream loadFromBytes failed: %s", err.c_str());
-        return false;
-    }
-    lastError_.clear();
-    tailNs_ = 0;
-    std::memset(prevImu_, 0, sizeof(prevImu_));
-
-    if (persistToDisk) {
-        mkdir(kSystemModelDir, 0755);
-        std::string tmpPath = std::string(kSystemModelPath) + ".tmp";
-        std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
-        if (ofs.is_open()) {
-            ofs.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(len));
-            ofs.close();
-            if (ofs.good() && rename(tmpPath.c_str(), kSystemModelPath) == 0) {
-                chmod(kSystemModelPath, 0644);
-                modelPath_ = kSystemModelPath;
-                SEMU_LOGI("TouchipStream persisted %zu bytes to %s", len, kSystemModelPath);
-            } else {
-                modelPath_ = "<memory>";
-                SEMU_LOGW("TouchipStream loaded in memory; persist rename failed");
-            }
-        } else {
-            modelPath_ = "<memory>";
-            SEMU_LOGW("TouchipStream loaded in memory; cannot write %s", tmpPath.c_str());
-        }
-    } else {
-        modelPath_ = "<memory>";
-    }
-    cv_.notify_all();
-    return true;
-}
-
-void TouchipStream::onImpulse(int kind, float nx, float ny, float nx2, float ny2, int durationMs) {
-    int64_t nowNs = PhysicsEngine::nowBoottimeNs();
-    if (kind == 0) { // tap
-        onTouchEvent(0, nx, ny, nowNs);
-    } else if (kind == 1) { // swipe
-        std::lock_guard<std::mutex> lk(mu_);
-        float durSec = std::max(0.04f, static_cast<float>(durationMs) * 1e-3f);
-        touching_ = true;
-        downNs_ = nowNs;
-        lastTouchNs_ = nowNs;
-        touchNx_ = std::clamp(nx, 0.0f, 1.0f);
-        touchNy_ = std::clamp(ny, 0.0f, 1.0f);
-        touchVx_ = std::clamp((nx2 - nx) / durSec, -10.0f, 10.0f);
-        touchVy_ = std::clamp((ny2 - ny) / durSec, -10.0f, 10.0f);
-        touchDirty_ = true;
-        touchEventsSeen_.fetch_add(1, std::memory_order_relaxed);
-        cv_.notify_one();
-    }
-}
-
-void TouchipStream::setEnabled(bool enabled) {
-    enabled_.store(enabled);
-    cv_.notify_all();
 }
 
 void TouchipStream::onTouchEvent(int action, float nx, float ny, int64_t bootNs) {
@@ -180,7 +88,6 @@ void TouchipStream::onTouchEvent(int action, float nx, float ny, int64_t bootNs)
             touchNx_ = nx;
             touchNy_ = ny;
             touching_ = true;
-            // Re-trigger mid-swipe if moving fast and not already dirty
             if (std::hypot(touchVx_, touchVy_) > 1.2f && !touchDirty_) {
                 touchDirty_ = true;
                 shouldWake = true;
@@ -205,24 +112,20 @@ void TouchipStream::onTouchEvent(int action, float nx, float ny, int64_t bootNs)
 bool TouchipStream::sample(
     int64_t nowNs, Preset preset, int deviceOrientation, Vec3& outAcc, Vec3& outGyro
 ) {
-    if (!enabled_.load(std::memory_order_relaxed) || !loaded_.load(std::memory_order_relaxed)) {
-        return false;
-    }
-    if (preset == Preset::Passthrough || preset == Preset::Shake) {
+    if (!loaded_.load(std::memory_order_relaxed) || preset == Preset::Passthrough || preset == Preset::Shake) {
         return false;
     }
 
     int reg = presetToRegime(preset, deviceOrientation);
-    bool needWake = false;
-
     std::lock_guard<std::mutex> lk(mu_);
     lastDemandNs_ = nowNs;
+
+    bool needWake = false;
     if (reg != activeRegime_) {
         activeRegime_ = reg;
         touchDirty_ = true;
         needWake = true;
     }
-
     if (tailNs_ == 0 || (tailNs_ - nowNs) < 160'000'000LL) {
         needWake = true;
     }
@@ -234,7 +137,6 @@ bool TouchipStream::sample(
         return false;
     }
 
-    // Clamp query into valid buffered range [tailNs_ - (kRingSize-2)*kDtNs, tailNs_]
     int64_t clampedNs = std::min(nowNs, tailNs_);
     int64_t tick0 = clampedNs / kDtNs;
     int64_t tick1 = tick0 + 1;
@@ -242,7 +144,6 @@ bool TouchipStream::sample(
 
     const Frame& f0 = ring_[static_cast<size_t>(tick0 % kRingSize)];
     const Frame& f1 = ring_[static_cast<size_t>(tick1 % kRingSize)];
-
     if (f0.tNs != tick0 * kDtNs) {
         return false;
     }
@@ -272,11 +173,9 @@ float TouchipStream::nextGaussian() {
 }
 
 void TouchipStream::produceChunkLocked(int64_t startNs, int regimeId, bool forceReanchor) {
-    // Align startNs onto 10ms grid
     int64_t startTick = startNs / kDtNs;
     int64_t alignedStartNs = startTick * kDtNs;
 
-    // Build history [32, 6] from ring buffer ending right before startTick
     if (forceReanchor && tailNs_ > 0) {
         for (int i = 0; i < kChunk; ++i) {
             int64_t tk = startTick - kChunk + i;
@@ -289,14 +188,12 @@ void TouchipStream::produceChunkLocked(int64_t startNs, int regimeId, bool force
         }
     }
 
-    // Build upcoming 320ms touch conditioning sequence [32, 7]
     float touchSeq[kChunk * 7] = {};
     for (int i = 0; i < kChunk; ++i) {
         int64_t tNs = alignedStartNs + i * kDtNs;
         float* row = touchSeq + i * 7;
         bool isDownTick = (downNs_ > 0 && std::abs(tNs - downNs_) <= kDtNs);
         bool isUpTick = (upNs_ > 0 && std::abs(tNs - upNs_) <= kDtNs);
-        // Project active touch forward smoothly for up to ~80ms during a gesture
         bool activeHere = touching_ && (tNs >= downNs_) && (tNs <= lastTouchNs_ + 80'000'000LL);
         if (isDownTick) row[1] = 1.0f;
         if (isUpTick) row[2] = 1.0f;
@@ -323,7 +220,6 @@ void TouchipStream::produceChunkLocked(int64_t startNs, int regimeId, bool force
     float prevCopy[kChunk * 6];
     std::memcpy(prevCopy, prevImu_, sizeof(prevCopy));
 
-    // Unlock mutex while running ~2ms neural network forward pass so sensor thread never stalls!
     mu_.unlock();
     float outChunk[kChunk * 6] = {};
     bool ok = engine_.inferStreamImuRaw(prevCopy, touchSeq, regOh, z, outChunk);
@@ -357,7 +253,7 @@ void TouchipStream::workerLoop() {
             });
             if (stop_.load()) break;
 
-            bool active = enabled_.load() && loaded_.load() &&
+            bool active = loaded_.load() &&
                           (lastDemandNs_ > 0) && ((nowNs - lastDemandNs_) < 2'000'000'000LL);
             if (!active) {
                 continue;
@@ -366,7 +262,6 @@ void TouchipStream::workerLoop() {
             reg = activeRegime_;
             if (touchDirty_) {
                 touchDirty_ = false;
-                // Re-roll starting from right now so touch impact hits within <10ms with C0 seam!
                 chunkStartNs = nowNs;
                 reanchor = true;
                 shouldRun = true;
@@ -391,13 +286,11 @@ void TouchipStream::workerLoop() {
 MlStatus TouchipStream::status() const {
     std::lock_guard<std::mutex> lk(mu_);
     MlStatus st;
-    st.enabled = enabled_.load(std::memory_order_relaxed);
     st.loaded = loaded_.load(std::memory_order_relaxed);
     int64_t nowNs = PhysicsEngine::nowBoottimeNs();
-    st.active = st.enabled && st.loaded && (tailNs_ > 0) && (nowNs <= tailNs_ + 200'000'000LL);
+    st.active = st.loaded && (tailNs_ > 0) && (nowNs <= tailNs_ + 200'000'000LL);
     st.chunksGenerated = chunksGenerated_.load(std::memory_order_relaxed);
     st.touchEventsSeen = touchEventsSeen_.load(std::memory_order_relaxed);
-    st.modelPath = modelPath_;
     st.lastError = lastError_;
     return st;
 }

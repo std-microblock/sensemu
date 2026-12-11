@@ -167,26 +167,12 @@ std::string handleRequest(const std::string& method, const std::string& path, co
         engine.setPose(pose);
         return buildStatusJson();
     }
-    if (method == "POST" && path == "/impulse") {
-        std::string kindStr = "tap";
-        extractJsonString(body, "type", kindStr);
-        double nx = 0.5, ny = 0.5, nx2 = 0.5, ny2 = 0.5, intensity = 1.0, durationMs = 60.0;
-        extractJsonNumber(body, "nx", nx);
-        extractJsonNumber(body, "ny", ny);
-        extractJsonNumber(body, "nx2", nx2);
-        extractJsonNumber(body, "ny2", ny2);
+    if (method == "POST" && path == "/shake") {
+        double intensity = 1.0, durationMs = 1200.0;
         extractJsonNumber(body, "intensity", intensity);
         extractJsonNumber(body, "durationMs", durationMs);
-
-        if (kindStr == "shake") {
-            engine.triggerShake(static_cast<int>(durationMs > 100 ? durationMs : 1200),
-                                static_cast<float>(intensity));
-        } else {
-            int kind = (kindStr == "swipe") ? 1 : 0;
-            engine.addImpulse(kind, static_cast<float>(nx), static_cast<float>(ny),
-                              static_cast<float>(nx2), static_cast<float>(ny2),
-                              static_cast<float>(intensity), static_cast<int>(durationMs));
-        }
+        engine.triggerShake(static_cast<int>(durationMs > 100 ? durationMs : 1200),
+                            static_cast<float>(intensity));
         return "{\"ok\":true}";
     }
     if (method == "POST" && path == "/config") {
@@ -223,35 +209,6 @@ std::string handleRequest(const std::string& method, const std::string& path, co
         engine.clearAllOverrides();
         return "{\"ok\":true}";
     }
-    if (method == "POST" && path == "/ml/upload") {
-        auto& ml = TouchipStream::instance();
-        bool ok = ml.loadFromBytes(
-            reinterpret_cast<const uint8_t*>(body.data()),
-            body.size(),
-            true
-        );
-        if (!ok) {
-            return "{\"ok\":false,\"error\":\"invalid TIPW bundle\"}";
-        }
-        return buildStatusJson();
-    }
-    if (method == "POST" && path == "/ml") {
-        auto& ml = TouchipStream::instance();
-        std::string modelPath;
-        if (extractJsonString(body, "path", modelPath) && !modelPath.empty()) {
-            ml.reload(modelPath);
-        } else if (body.find("\"reload\"") != std::string::npos) {
-            ml.reload("");
-        }
-        if (body.find("\"enabled\":false") != std::string::npos ||
-            body.find("\"enabled\": false") != std::string::npos) {
-            ml.setEnabled(false);
-        } else if (body.find("\"enabled\":true") != std::string::npos ||
-                   body.find("\"enabled\": true") != std::string::npos) {
-            ml.setEnabled(true);
-        }
-        return buildStatusJson();
-    }
 
     return "{\"ok\":false,\"error\":\"not found\"}";
 }
@@ -264,12 +221,11 @@ void serveClient(int clientFd) {
     setsockopt(clientFd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
     std::string req;
-    char buf[8192];
+    char buf[2048];
     size_t contentLength = 0;
     size_t headerEnd = std::string::npos;
-    size_t maxReqSize = 65536;
 
-    while (req.size() < maxReqSize) {
+    while (req.size() < 65536) {
         ssize_t n = recv(clientFd, buf, sizeof(buf), 0);
         if (n <= 0) break;
         req.append(buf, static_cast<size_t>(n));
@@ -277,18 +233,11 @@ void serveClient(int clientFd) {
             headerEnd = req.find("\r\n\r\n");
             if (headerEnd != std::string::npos) {
                 std::string headers = req.substr(0, headerEnd);
-                if (headers.find("POST /ml/upload ") == 0) {
-                    maxReqSize = 16 * 1024 * 1024;
-                }
-                // Case-insensitive search for Content-Length
                 for (size_t i = 0; i < headers.size(); ++i) {
                     if (strncasecmp(headers.c_str() + i, "content-length:", 15) == 0) {
                         contentLength = static_cast<size_t>(std::strtoul(headers.c_str() + i + 15, nullptr, 10));
                         break;
                     }
-                }
-                if (headerEnd + 4 + contentLength <= maxReqSize) {
-                    req.reserve(headerEnd + 4 + contentLength);
                 }
             }
         }
@@ -350,12 +299,10 @@ std::string buildStatusJson() {
         << ",\"version\":\"0.1.0\""
         << ",\"active\":" << (snap.preset != Preset::Passthrough ? "true" : "false")
         << ",\"preset\":\"" << PhysicsEngine::presetName(snap.preset) << "\""
-        << ",\"ml\":{\"enabled\":" << (ml.enabled ? "true" : "false")
-        << ",\"loaded\":" << (ml.loaded ? "true" : "false")
+        << ",\"ml\":{\"loaded\":" << (ml.loaded ? "true" : "false")
         << ",\"active\":" << (ml.active ? "true" : "false")
         << ",\"chunksGenerated\":" << ml.chunksGenerated
         << ",\"touchEventsSeen\":" << ml.touchEventsSeen
-        << ",\"modelPath\":\"" << jsonEscape(ml.modelPath) << "\""
         << ",\"lastError\":\"" << jsonEscape(ml.lastError) << "\"}"
         << ",\"stepMode\":\"" << (snap.stepMode == StepMode::Override ? "override" : "passthrough") << "\""
         << ",\"directChannelPolicy\":\"" << (snap.directChannelPolicy == DirectChannelPolicy::Block ? "block" : "monitor") << "\""
