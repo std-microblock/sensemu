@@ -3,7 +3,11 @@ package dev.sensemu.xposed;
 import android.content.Context;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
+import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Display;
+import android.view.MotionEvent;
+import android.view.WindowManager;
 
 import java.io.File;
 import java.lang.reflect.Method;
@@ -12,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.IXposedHookZygoteInit;
+import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
@@ -39,9 +44,42 @@ public final class SensemuEntry implements IXposedHookZygoteInit, IXposedHookLoa
             loadNativeLib();
             boolean ok = NativeBridge.nativeInit(DEFAULT_PORT);
             log("initialized in system_server: ok=" + ok + " port=" + DEFAULT_PORT);
+            installTouchMonitor(lpparam.classLoader);
             startSensorSyncThread();
         } catch (Throwable t) {
             log("init failed: " + Log.getStackTraceString(t));
+        }
+    }
+
+    private static volatile float sScreenWidth = 1080.0f;
+    private static volatile float sScreenHeight = 2400.0f;
+
+    private static void installTouchMonitor(ClassLoader cl) {
+        try {
+            Class<?> pedClass = Class.forName("com.android.server.wm.PointerEventDispatcher", false, cl);
+            XposedBridge.hookAllMethods(pedClass, "onInputEvent", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args == null || param.args.length == 0) return;
+                    if (!(param.args[0] instanceof MotionEvent)) return;
+                    MotionEvent ev = (MotionEvent) param.args[0];
+                    int action = ev.getActionMasked();
+                    if (action != MotionEvent.ACTION_DOWN &&
+                        action != MotionEvent.ACTION_MOVE &&
+                        action != MotionEvent.ACTION_UP &&
+                        action != MotionEvent.ACTION_CANCEL) {
+                        return;
+                    }
+                    float w = sScreenWidth > 1.0f ? sScreenWidth : 1080.0f;
+                    float h = sScreenHeight > 1.0f ? sScreenHeight : 2400.0f;
+                    float nx = ev.getRawX() / w;
+                    float ny = ev.getRawY() / h;
+                    NativeBridge.nativeOnTouchEvent(action, nx, ny);
+                }
+            });
+            log("installed system_server PointerEventDispatcher touch monitor");
+        } catch (Throwable t) {
+            log("PointerEventDispatcher hook warning (optional): " + t);
         }
     }
 
@@ -80,6 +118,19 @@ public final class SensemuEntry implements IXposedHookZygoteInit, IXposedHookLoa
                     Thread.sleep(1000L);
                     Context ctx = resolveSystemContext();
                     if (ctx == null) continue;
+                    try {
+                        WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+                        Display disp = wm != null ? wm.getDefaultDisplay() : null;
+                        if (disp != null) {
+                            DisplayMetrics dm = new DisplayMetrics();
+                            disp.getRealMetrics(dm);
+                            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                                sScreenWidth = dm.widthPixels;
+                                sScreenHeight = dm.heightPixels;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
                     SensorManager sm = (SensorManager) ctx.getSystemService(Context.SENSOR_SERVICE);
                     if (sm == null) continue;
                     List<Sensor> sensors = sm.getSensorList(Sensor.TYPE_ALL);

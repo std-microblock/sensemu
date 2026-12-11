@@ -19,6 +19,7 @@
 
 #include "common/log.h"
 #include "hook/sensor_hook.h"
+#include "ml/touchip_stream.h"
 #include "physics/physics_engine.h"
 
 namespace sensemu {
@@ -222,6 +223,35 @@ std::string handleRequest(const std::string& method, const std::string& path, co
         engine.clearAllOverrides();
         return "{\"ok\":true}";
     }
+    if (method == "POST" && path == "/ml/upload") {
+        auto& ml = TouchipStream::instance();
+        bool ok = ml.loadFromBytes(
+            reinterpret_cast<const uint8_t*>(body.data()),
+            body.size(),
+            true
+        );
+        if (!ok) {
+            return "{\"ok\":false,\"error\":\"invalid TIPW bundle\"}";
+        }
+        return buildStatusJson();
+    }
+    if (method == "POST" && path == "/ml") {
+        auto& ml = TouchipStream::instance();
+        std::string modelPath;
+        if (extractJsonString(body, "path", modelPath) && !modelPath.empty()) {
+            ml.reload(modelPath);
+        } else if (body.find("\"reload\"") != std::string::npos) {
+            ml.reload("");
+        }
+        if (body.find("\"enabled\":false") != std::string::npos ||
+            body.find("\"enabled\": false") != std::string::npos) {
+            ml.setEnabled(false);
+        } else if (body.find("\"enabled\":true") != std::string::npos ||
+                   body.find("\"enabled\": true") != std::string::npos) {
+            ml.setEnabled(true);
+        }
+        return buildStatusJson();
+    }
 
     return "{\"ok\":false,\"error\":\"not found\"}";
 }
@@ -234,11 +264,12 @@ void serveClient(int clientFd) {
     setsockopt(clientFd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
     std::string req;
-    char buf[2048];
+    char buf[8192];
     size_t contentLength = 0;
     size_t headerEnd = std::string::npos;
+    size_t maxReqSize = 65536;
 
-    while (req.size() < 65536) {
+    while (req.size() < maxReqSize) {
         ssize_t n = recv(clientFd, buf, sizeof(buf), 0);
         if (n <= 0) break;
         req.append(buf, static_cast<size_t>(n));
@@ -246,12 +277,18 @@ void serveClient(int clientFd) {
             headerEnd = req.find("\r\n\r\n");
             if (headerEnd != std::string::npos) {
                 std::string headers = req.substr(0, headerEnd);
+                if (headers.find("POST /ml/upload ") == 0) {
+                    maxReqSize = 16 * 1024 * 1024;
+                }
                 // Case-insensitive search for Content-Length
                 for (size_t i = 0; i < headers.size(); ++i) {
                     if (strncasecmp(headers.c_str() + i, "content-length:", 15) == 0) {
                         contentLength = static_cast<size_t>(std::strtoul(headers.c_str() + i + 15, nullptr, 10));
                         break;
                     }
+                }
+                if (headerEnd + 4 + contentLength <= maxReqSize) {
+                    req.reserve(headerEnd + 4 + contentLength);
                 }
             }
         }
@@ -307,11 +344,19 @@ std::string buildStatusJson() {
     auto snap = PhysicsEngine::instance().snapshot(PhysicsEngine::nowBoottimeNs());
     auto dcList = listDirectChannelRecords();
 
+    auto ml = TouchipStream::instance().status();
     std::ostringstream oss;
     oss << "{\"ok\":true"
         << ",\"version\":\"0.1.0\""
         << ",\"active\":" << (snap.preset != Preset::Passthrough ? "true" : "false")
         << ",\"preset\":\"" << PhysicsEngine::presetName(snap.preset) << "\""
+        << ",\"ml\":{\"enabled\":" << (ml.enabled ? "true" : "false")
+        << ",\"loaded\":" << (ml.loaded ? "true" : "false")
+        << ",\"active\":" << (ml.active ? "true" : "false")
+        << ",\"chunksGenerated\":" << ml.chunksGenerated
+        << ",\"touchEventsSeen\":" << ml.touchEventsSeen
+        << ",\"modelPath\":\"" << jsonEscape(ml.modelPath) << "\""
+        << ",\"lastError\":\"" << jsonEscape(ml.lastError) << "\"}"
         << ",\"stepMode\":\"" << (snap.stepMode == StepMode::Override ? "override" : "passthrough") << "\""
         << ",\"directChannelPolicy\":\"" << (snap.directChannelPolicy == DirectChannelPolicy::Block ? "block" : "monitor") << "\""
         << ",\"noiseScale\":" << snap.noiseScale

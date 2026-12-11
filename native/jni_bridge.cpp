@@ -4,6 +4,8 @@
 #include "common/log.h"
 #include "control/control_server.h"
 #include "hook/sensor_hook.h"
+#include "ml/touchip_stream.h"
+#include "physics/physics_engine.h"
 
 namespace {
 
@@ -21,9 +23,21 @@ std::string jstringToStd(JNIEnv* env, jstring s) {
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_sensemu_xposed_NativeBridge_nativeInit(JNIEnv*, jclass, jint port) {
     bool hookOk = sensemu::installSensorHooks();
+    bool mlOk = sensemu::TouchipStream::instance().init();
     bool srvOk = sensemu::startControlServer(static_cast<uint16_t>(port > 0 ? port : 17920));
-    SEMU_LOGI("nativeInit done: hookOk=%d srvOk=%d", hookOk ? 1 : 0, srvOk ? 1 : 0);
+    SEMU_LOGI("nativeInit done: hookOk=%d mlOk=%d srvOk=%d", hookOk ? 1 : 0, mlOk ? 1 : 0, srvOk ? 1 : 0);
     return (hookOk && srvOk) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_sensemu_xposed_NativeBridge_nativeOnTouchEvent(
+    JNIEnv*, jclass, jint action, jfloat nx, jfloat ny) {
+    sensemu::TouchipStream::instance().onTouchEvent(
+        static_cast<int>(action),
+        static_cast<float>(nx),
+        static_cast<float>(ny),
+        sensemu::PhysicsEngine::nowBoottimeNs()
+    );
 }
 
 extern "C" JNIEXPORT void JNICALL

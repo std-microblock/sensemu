@@ -1,4 +1,5 @@
 #include "physics/physics_engine.h"
+#include "ml/touchip_stream.h"
 
 #include <algorithm>
 #include <cmath>
@@ -225,25 +226,28 @@ float PhysicsEngine::getNoiseScale() const {
 }
 
 void PhysicsEngine::addImpulse(int kind, float nx, float ny, float nx2, float ny2, float intensity, int durationMs) {
-    std::lock_guard<std::mutex> lk(mu_);
-    int64_t now = nowBoottimeNs();
-    int dur = std::clamp(durationMs, 15, 3000);
-    ImpulseEvent ev;
-    ev.kind = kind;
-    ev.startNs = now;
-    ev.durationNs = static_cast<int64_t>(dur) * 1000000LL;
-    ev.nx = std::clamp(nx, 0.0f, 1.0f);
-    ev.ny = std::clamp(ny, 0.0f, 1.0f);
-    ev.nx2 = std::clamp(nx2, 0.0f, 1.0f);
-    ev.ny2 = std::clamp(ny2, 0.0f, 1.0f);
-    ev.intensity = std::clamp(intensity, 0.1f, 3.0f);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        int64_t now = nowBoottimeNs();
+        int dur = std::clamp(durationMs, 15, 3000);
+        ImpulseEvent ev;
+        ev.kind = kind;
+        ev.startNs = now;
+        ev.durationNs = static_cast<int64_t>(dur) * 1000000LL;
+        ev.nx = std::clamp(nx, 0.0f, 1.0f);
+        ev.ny = std::clamp(ny, 0.0f, 1.0f);
+        ev.nx2 = std::clamp(nx2, 0.0f, 1.0f);
+        ev.ny2 = std::clamp(ny2, 0.0f, 1.0f);
+        ev.intensity = std::clamp(intensity, 0.1f, 3.0f);
 
-    if (impulseCount_ < kMaxImpulses) {
-        impulses_[impulseCount_++] = ev;
-    } else {
-        for (int i = 1; i < kMaxImpulses; ++i) impulses_[i - 1] = impulses_[i];
-        impulses_[kMaxImpulses - 1] = ev;
+        if (impulseCount_ < kMaxImpulses) {
+            impulses_[impulseCount_++] = ev;
+        } else {
+            for (int i = 1; i < kMaxImpulses; ++i) impulses_[i - 1] = impulses_[i];
+            impulses_[kMaxImpulses - 1] = ev;
+        }
     }
+    TouchipStream::instance().onImpulse(kind, nx, ny, nx2, ny2, durationMs);
 }
 
 void PhysicsEngine::triggerShake(int durationMs, float intensity) {
@@ -584,7 +588,18 @@ void PhysicsEngine::stepLocked(int64_t nowNs) {
     impulseCount_ = alive;
 
     // 4. Exact quaternion kinematics: dq/dt = 0.5 * q * (0, omega)
-    Quat qTarget = eulerToQuat(targetPitch, targetRoll, targetYaw);
+    // When TouchIP unified streaming ML model is active (for non-Shake presets),
+    // it drives BOTH Idle and Touch linearAcc & gyro seamlessly with a gentle posture anchor!
+    Vec3 mlAcc{0.0f, 0.0f, 0.0f};
+    Vec3 mlGyro{0.0f, 0.0f, 0.0f};
+    bool useMlStream = (preset_ != Preset::Shake) &&
+                       TouchipStream::instance().sample(nowNs, preset_, pose_.deviceOrientation, mlAcc, mlGyro);
+
+    Quat qTarget = useMlStream
+        ? eulerToQuat(pose_.pitchDeg * kDeg2Rad + shiftOffsetRad_.x,
+                      pose_.rollDeg * kDeg2Rad + shiftOffsetRad_.y,
+                      pose_.yawDeg * kDeg2Rad + shiftOffsetRad_.z)
+        : eulerToQuat(targetPitch, targetRoll, targetYaw);
     Quat qErr = quatMul(quatConj(q_), qTarget);
     if (qErr.w < 0.0f) {
         qErr.w = -qErr.w;
@@ -592,10 +607,19 @@ void PhysicsEngine::stepLocked(int64_t nowNs) {
         qErr.y = -qErr.y;
         qErr.z = -qErr.z;
     }
-    float kp = (preset_ == Preset::Shake) ? 14.0f : 4.2f;
-    omega_.x = kp * 2.0f * qErr.x + impOmega.x + shakeOmega.x;
-    omega_.y = kp * 2.0f * qErr.y + impOmega.y + shakeOmega.y;
-    omega_.z = kp * 2.0f * qErr.z + impOmega.z + shakeOmega.z;
+
+    if (useMlStream) {
+        // Gentle anchor spring (kp=0.85) prevents long-term drift without damping ML dynamics
+        constexpr float kMlAnchorKp = 0.85f;
+        omega_.x = kMlAnchorKp * 2.0f * qErr.x + mlGyro.x * ns;
+        omega_.y = kMlAnchorKp * 2.0f * qErr.y + mlGyro.y * ns;
+        omega_.z = kMlAnchorKp * 2.0f * qErr.z + mlGyro.z * ns;
+    } else {
+        float kp = (preset_ == Preset::Shake) ? 14.0f : 4.2f;
+        omega_.x = kp * 2.0f * qErr.x + impOmega.x + shakeOmega.x;
+        omega_.y = kp * 2.0f * qErr.y + impOmega.y + shakeOmega.y;
+        omega_.z = kp * 2.0f * qErr.z + impOmega.z + shakeOmega.z;
+    }
 
     prevQ_ = q_;
     Quat qOmega{0.0f, omega_.x, omega_.y, omega_.z};
@@ -617,9 +641,15 @@ void PhysicsEngine::stepLocked(int64_t nowNs) {
     gravity_ = rotateInverse(q_, {0.0f, 0.0f, kGravity});
     mag_ = rotateInverse(q_, worldMag_);
 
-    linearAcc_.x = ouSlowAcc_.x + ouFastAcc_.x + gaitAcc.x + impAcc.x + shakeAcc.x;
-    linearAcc_.y = ouSlowAcc_.y + ouFastAcc_.y + gaitAcc.y + impAcc.y + shakeAcc.y;
-    linearAcc_.z = ouSlowAcc_.z + ouFastAcc_.z + gaitAcc.z + impAcc.z + shakeAcc.z;
+    if (useMlStream) {
+        linearAcc_.x = mlAcc.x * ns;
+        linearAcc_.y = mlAcc.y * ns;
+        linearAcc_.z = mlAcc.z * ns;
+    } else {
+        linearAcc_.x = ouSlowAcc_.x + ouFastAcc_.x + gaitAcc.x + impAcc.x + shakeAcc.x;
+        linearAcc_.y = ouSlowAcc_.y + ouFastAcc_.y + gaitAcc.y + impAcc.y + shakeAcc.y;
+        linearAcc_.z = ouSlowAcc_.z + ouFastAcc_.z + gaitAcc.z + impAcc.z + shakeAcc.z;
+    }
 }
 
 bool PhysicsEngine::synthesizeEvent(ASensorEvent& ev, int64_t nowNs, float resolution, float maxRange) {

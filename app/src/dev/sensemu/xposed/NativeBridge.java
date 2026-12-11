@@ -14,4 +14,6 @@ public final class NativeBridge {
     );
 
     public static native String nativeGetStatusJson();
+
+    public static native void nativeOnTouchEvent(int action, float nx, float ny);
 }

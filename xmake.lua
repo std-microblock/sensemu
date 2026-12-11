@@ -4,6 +4,10 @@ set_languages("c++17", "c17")
 
 add_rules("mode.debug", "mode.release")
 
+-- Resolve TouchIP inference package from xmake repository (supports git URL or local checkout via TOUCHIP_REPO)
+add_repositories("touchip-repo " .. (os.getenv("TOUCHIP_REPO") or "../touchip"))
+add_requires("touchip")
+
 local sh_root = "third_party/shadowhook/shadowhook/src/main/cpp"
 
 target("shadowhook_static")
@@ -40,9 +44,11 @@ target("sensemu")
     set_kind("shared")
     set_languages("c++17")
     add_deps("shadowhook_static")
+    add_packages("touchip")
     add_includedirs("native")
     add_files(
         "native/physics/physics_engine.cpp",
+        "native/ml/touchip_stream.cpp",
         "native/hook/sensor_hook.cpp",
         "native/control/control_server.cpp",
         "native/jni_bridge.cpp"
