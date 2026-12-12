@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "common/log.h"
+#include "hook/input_hook.h"
 #include "hook/sensor_hook.h"
 #include "ml/touchip_stream.h"
 #include "physics/physics_engine.h"
@@ -78,6 +79,27 @@ bool extractJsonNumber(const std::string& body, const std::string& key, double& 
     if (endPtr == body.c_str() + pos) return false;
     out = val;
     return true;
+}
+
+bool extractJsonBool(const std::string& body, const std::string& key, bool& out) {
+    std::string needle = "\"" + key + "\"";
+    size_t pos = body.find(needle);
+    if (pos == std::string::npos) return false;
+    pos = body.find(':', pos + needle.size());
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n')) {
+        ++pos;
+    }
+    if (body.compare(pos, 4, "true") == 0) {
+        out = true;
+        return true;
+    }
+    if (body.compare(pos, 5, "false") == 0) {
+        out = false;
+        return true;
+    }
+    return false;
 }
 
 bool extractJsonFloatArray(const std::string& body, const std::string& key, std::vector<float>& out) {
@@ -188,6 +210,19 @@ std::string handleRequest(const std::string& method, const std::string& path, co
         if (extractJsonNumber(body, "noiseScale", noiseScale)) {
             engine.setNoiseScale(static_cast<float>(noiseScale));
         }
+        bool spoofTouchId = true;
+        if (extractJsonBool(body, "spoofTouchDeviceId", spoofTouchId)) {
+            setInputSpoofEnabled(spoofTouchId);
+        }
+        double touchDevId = 0.0;
+        if (extractJsonNumber(body, "touchDeviceId", touchDevId)) {
+            int32_t id = static_cast<int32_t>(touchDevId);
+            if (id <= 0) {
+                clearManualTouchDevice();
+            } else {
+                setTouchDevice(id, "manual", true);
+            }
+        }
         return buildStatusJson();
     }
     if (method == "POST" && path == "/override") {
@@ -290,6 +325,7 @@ void serverLoop(int serverFd) {
 
 std::string buildStatusJson() {
     auto stats = getHookStats();
+    auto inputStats = getInputHookStats();
     auto snap = PhysicsEngine::instance().snapshot(PhysicsEngine::nowBoottimeNs());
     auto dcList = listDirectChannelRecords();
 
@@ -317,6 +353,14 @@ std::string buildStatusJson() {
         << ",\"eventsInjected\":" << stats.totalEventsInjected
         << ",\"directChannelHits\":" << stats.directChannelHits
         << ",\"lastError\":\"" << jsonEscape(stats.lastError) << "\"}"
+        << ",\"input\":{\"hooked\":" << (inputStats.hooked ? "true" : "false")
+        << ",\"enabled\":" << (inputStats.enabled ? "true" : "false")
+        << ",\"touchDeviceId\":" << inputStats.touchDeviceId
+        << ",\"touchDeviceName\":\"" << jsonEscape(inputStats.touchDeviceName) << "\""
+        << ",\"manualOverride\":" << (inputStats.manualOverride ? "true" : "false")
+        << ",\"eventsSeen\":" << inputStats.eventsSeen
+        << ",\"eventsRewritten\":" << inputStats.eventsRewritten
+        << ",\"lastError\":\"" << jsonEscape(inputStats.lastError) << "\"}"
         << ",\"state\":{\"timestampNs\":" << snap.timestampNs
         << ",\"acc\":[" << snap.acc.x << "," << snap.acc.y << "," << snap.acc.z << "]"
         << ",\"gravity\":[" << snap.gravity.x << "," << snap.gravity.y << "," << snap.gravity.z << "]"

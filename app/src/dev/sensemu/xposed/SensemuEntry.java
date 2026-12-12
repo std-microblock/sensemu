@@ -3,9 +3,13 @@ package dev.sensemu.xposed;
 import android.content.Context;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
+import android.hardware.input.InputManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.WindowManager;
 
@@ -111,8 +115,49 @@ public final class SensemuEntry implements IXposedHookZygoteInit, IXposedHookLoa
         throw new UnsatisfiedLinkError("Unable to load libsensemu.so");
     }
 
+    private static boolean syncTouchDevice(InputManager im) {
+        if (im == null) return false;
+        int[] ids = im.getInputDeviceIds();
+        if (ids == null || ids.length == 0) return false;
+
+        int bestId = -1;
+        int bestScore = Integer.MIN_VALUE;
+        String bestName = "";
+
+        for (int id : ids) {
+            if (id <= 0) continue;
+            InputDevice dev = im.getInputDevice(id);
+            if (dev == null || dev.isVirtual()) continue;
+            if (!dev.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)) continue;
+
+            int score = 0;
+            if (!dev.isExternal()) score += 100;
+            if (dev.isEnabled()) score += 50;
+            if (dev.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHSCREEN) != null &&
+                dev.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_TOUCHSCREEN) != null) {
+                score += 25;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestId = id;
+                bestName = dev.getName() != null ? dev.getName() : "";
+            }
+        }
+
+        if (bestId > 0) {
+            NativeBridge.nativeSetTouchDevice(bestId, bestName);
+            log("synced physical touchscreen deviceId=" + bestId + " (" + bestName + ")");
+            return true;
+        }
+        return false;
+    }
+
     private static void startSensorSyncThread() {
         Thread t = new Thread(() -> {
+            boolean sensorsSynced = false;
+            boolean touchSynced = false;
+            boolean inputListenerRegistered = false;
+
             for (int attempt = 0; attempt < 60; attempt++) {
                 try {
                     Thread.sleep(1000L);
@@ -131,29 +176,72 @@ public final class SensemuEntry implements IXposedHookZygoteInit, IXposedHookLoa
                         }
                     } catch (Throwable ignored) {
                     }
-                    SensorManager sm = (SensorManager) ctx.getSystemService(Context.SENSOR_SERVICE);
-                    if (sm == null) continue;
-                    List<Sensor> sensors = sm.getSensorList(Sensor.TYPE_ALL);
-                    if (sensors == null || sensors.isEmpty()) continue;
 
-                    Method getHandle = Sensor.class.getDeclaredMethod("getHandle");
-                    getHandle.setAccessible(true);
-                    int count = 0;
-                    for (Sensor s : sensors) {
-                        int handle = (Integer) getHandle.invoke(s);
-                        NativeBridge.nativeRegisterSensor(
-                            handle,
-                            s.getType(),
-                            s.getResolution(),
-                            s.getMaximumRange(),
-                            s.getReportingMode(),
-                            s.getName() != null ? s.getName() : "",
-                            s.getVendor() != null ? s.getVendor() : ""
-                        );
-                        count++;
+                    if (!touchSynced || !inputListenerRegistered) {
+                        try {
+                            InputManager im = (InputManager) ctx.getSystemService(Context.INPUT_SERVICE);
+                            if (im != null) {
+                                if (!touchSynced) {
+                                    touchSynced = syncTouchDevice(im);
+                                }
+                                if (!inputListenerRegistered) {
+                                    final InputManager imRef = im;
+                                    im.registerInputDeviceListener(new InputManager.InputDeviceListener() {
+                                        @Override
+                                        public void onInputDeviceAdded(int deviceId) {
+                                            syncTouchDevice(imRef);
+                                        }
+
+                                        @Override
+                                        public void onInputDeviceRemoved(int deviceId) {
+                                            syncTouchDevice(imRef);
+                                        }
+
+                                        @Override
+                                        public void onInputDeviceChanged(int deviceId) {
+                                            syncTouchDevice(imRef);
+                                        }
+                                    }, new Handler(Looper.getMainLooper()));
+                                    inputListenerRegistered = true;
+                                }
+                            }
+                        } catch (Throwable err) {
+                            if (attempt == 59) {
+                                log("touch device sync failed: " + err);
+                            }
+                        }
                     }
-                    log("synced " + count + " hardware sensors to native engine");
-                    return;
+
+                    if (!sensorsSynced) {
+                        SensorManager sm = (SensorManager) ctx.getSystemService(Context.SENSOR_SERVICE);
+                        if (sm != null) {
+                            List<Sensor> sensors = sm.getSensorList(Sensor.TYPE_ALL);
+                            if (sensors != null && !sensors.isEmpty()) {
+                                Method getHandle = Sensor.class.getDeclaredMethod("getHandle");
+                                getHandle.setAccessible(true);
+                                int count = 0;
+                                for (Sensor s : sensors) {
+                                    int handle = (Integer) getHandle.invoke(s);
+                                    NativeBridge.nativeRegisterSensor(
+                                        handle,
+                                        s.getType(),
+                                        s.getResolution(),
+                                        s.getMaximumRange(),
+                                        s.getReportingMode(),
+                                        s.getName() != null ? s.getName() : "",
+                                        s.getVendor() != null ? s.getVendor() : ""
+                                    );
+                                    count++;
+                                }
+                                log("synced " + count + " hardware sensors to native engine");
+                                sensorsSynced = true;
+                            }
+                        }
+                    }
+
+                    if (sensorsSynced && touchSynced) {
+                        return;
+                    }
                 } catch (Throwable err) {
                     if (attempt == 59) {
                         log("sensor sync failed: " + err);

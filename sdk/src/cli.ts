@@ -48,7 +48,7 @@ Usage:
   sensemu preset <passthrough|handheld_browse|handheld_walk|desk_touch|shake>
   sensemu pose [--pitch <deg>] [--roll <deg>] [--yaw <deg>] [--lux <n>] [--proximity <cm>] [--pressure <hPa>] [--orientation <n>]
   sensemu shake [--duration 1200] [--intensity 1.0]
-  sensemu config [--step-mode passthrough|override] [--dc-policy monitor|block] [--noise 1.0]
+  sensemu config [--step-mode passthrough|override] [--dc-policy monitor|block] [--noise 1.0] [--spoof-touch-id true|false] [--touch-device-id <id>]
   sensemu override --type <sensorType> [--values <v1,v2,...>] [--duration <ms>]
   sensemu clear-overrides
   sensemu sensors
@@ -109,6 +109,14 @@ Environment:
             ? (flags['dc-policy'] as 'monitor' | 'block')
             : undefined,
         noiseScale: flags.noise !== undefined ? Number(flags.noise) : undefined,
+        spoofTouchDeviceId:
+          flags['spoof-touch-id'] !== undefined
+            ? flags['spoof-touch-id'] === true ||
+              String(flags['spoof-touch-id']).toLowerCase() === 'true' ||
+              String(flags['spoof-touch-id']) === '1'
+            : undefined,
+        touchDeviceId:
+          flags['touch-device-id'] !== undefined ? Number(flags['touch-device-id']) : undefined,
       })
       break
     case 'override':

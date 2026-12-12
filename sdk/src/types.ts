@@ -36,6 +36,10 @@ export interface SensemuConfigInput {
   stepMode?: SensemuStepMode
   directChannelPolicy?: SensemuDirectChannelPolicy
   noiseScale?: number
+  /** Rewrite injected touchscreen deviceId (-1) to the physical touchscreen ID (default true). */
+  spoofTouchDeviceId?: boolean
+  /** Override target touchscreen deviceId (> 0), or <= 0 to restore auto-detected physical touchscreen. */
+  touchDeviceId?: number
 }
 
 export interface SensemuOverrideInput {
@@ -78,6 +82,16 @@ export interface SensemuStatus {
     eventsRewritten: number
     eventsInjected: number
     directChannelHits: number
+    lastError: string
+  }
+  input?: {
+    hooked: boolean
+    enabled: boolean
+    touchDeviceId: number
+    touchDeviceName: string
+    manualOverride: boolean
+    eventsSeen: number
+    eventsRewritten: number
     lastError: string
   }
   state: {

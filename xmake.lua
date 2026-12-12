@@ -54,6 +54,7 @@ target("sensemu")
         "native/physics/physics_engine.cpp",
         "native/ml/touchip_stream.cpp",
         "native/hook/sensor_hook.cpp",
+        "native/hook/input_hook.cpp",
         "native/control/control_server.cpp",
         "native/jni_bridge.cpp"
     )
